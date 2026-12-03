@@ -36,6 +36,7 @@ abstract class AEH_View
 
 	public function view($name, $options = array())
 	{
+		$name    = sanitize_key($name);
 		$file    = AEH_DIR . "inc/view/{$name}.php";
 		$content = '';
 		if (is_file($file)) {
@@ -44,18 +45,19 @@ abstract class AEH_View
 				$options['orig_id'] = $options['id'];
 				$options['id']      = str_replace('/', '-', $options['id']);
 			}
-			extract($options);
+			extract($options, EXTR_SKIP); // phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- keys are fixed by AEH_Admin_View::view_options().
 			include $file;
 			$content = ob_get_clean();
 		}
-		echo $content;
+		echo $content; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- output of internal view templates, escaped inside the templates.
 	}
 
 	public function get_current_tab()
 	{
 		$tabs = $this->get_tabs();
-		if (isset($_GET['view']) && array_key_exists(wp_unslash($_GET['view']), $tabs)) { // Input var ok.
-			return wp_unslash($_GET['view']); // Input var ok.
+		$view = isset($_GET['view']) ? sanitize_key(wp_unslash($_GET['view'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only tab switch.
+		if ('' !== $view && array_key_exists($view, $tabs)) {
+			return $view;
 		}
 		if (empty($tabs)) {
 			return false;
@@ -90,6 +92,6 @@ abstract class AEH_View
 
 	protected function get_tabs()
 	{
-		return apply_filters('aeh_admin_page_tabs_' . $this->slug, $this->tabs);
+		return apply_filters('aeh_admin_page_tabs_' . $this->slug, $this->tabs); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- existing public hook (plugin prefix "aeh_"), kept for backward compatibility.
 	}
 }

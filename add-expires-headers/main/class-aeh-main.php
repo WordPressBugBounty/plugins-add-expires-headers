@@ -27,32 +27,35 @@ class AEH_Main
 	public function click_refresh_browser_cache()
 	{
 		check_ajax_referer('purge-cache-nonce', 'security');
-		if (! is_user_logged_in() || ! current_user_can('manage_options')) {
-			wp_send_json_error(['message' => 'Unauthorized'], 403);
+		if (! current_user_can('manage_options')) {
+			wp_send_json_error(array('message' => 'Unauthorized'), 403);
 		}
 		$this->refresh_browser_cache();
+		wp_send_json_success();
 	}
 	public function refresh_browser_cache()
 	{
-		update_option('aeh_expires_headers_last_modified_time', date(DATE_RFC822));
+		update_option('aeh_expires_headers_last_modified_time', gmdate(DATE_RFC822));
 		$this->write_to_htaccess();
-		wp_die();
 	}
 	public function add_review_request()
 	{
+		if (! current_user_can('manage_options')) {
+			return;
+		}
 		$review_request_time = get_option('review_request_time');
 		if ($review_request_time) {
 			$current_time = time();
 			if ($current_time > $review_request_time) {
 				echo '<div class="notice notice-success is-dismissible">
 				<p>
-					<img style="float:left;margin-right:27px;width: 50px;padding: 0.25em;" src="' . AEH_URL . 'assests/images/AddExpiresHeaders.png">
+					<img style="float:left;margin-right:27px;width: 50px;padding: 0.25em;" src="' . esc_url(AEH_URL . 'assests/images/AddExpiresHeaders.png') . '" alt="">
 					<strong>
 						Hi there! You\'ve been using AEH Speed Optimization: Browser Cache, Optimized Minify, Lazy Loading & Image Optimization Plugin. We hope it\'s been helpful. Would you mind rating it 5-stars to help spread the word?
 					</strong>	
 				</p>
 				<p>
-					<a class="button button-primary" target="_blank" href="https://wordpress.org/support/plugin/add-expires-headers/reviews/?rate=5#rate-response>" data-reason="am_now">
+					<a class="button button-primary" target="_blank" href="https://wordpress.org/support/plugin/add-expires-headers/reviews/?rate=5#rate-response" rel="noopener noreferrer" data-reason="am_now">
 						<strong>Ok, you deserve it</strong>
 					</a>
 					<a class="button-secondary aeh-dismiss-maybelater" data-reason="maybe_later">
@@ -65,25 +68,25 @@ class AEH_Main
 			</div>';
 			}
 		} else {
-			update_option('review_request_time', strtotime(date('d-m-Y H:i:s') . "+ 720 hours"));
+			update_option('review_request_time', time() + 720 * HOUR_IN_SECONDS);
 		}
 	}
 
 	public function hide_review_request()
 	{
-		$nonce = $_REQUEST['security'];
+		if (! current_user_can('manage_options')) {
+			wp_send_json_error(array('message' => 'Unauthorized'), 403);
+		}
+		$nonce = isset($_REQUEST['security']) ? sanitize_text_field(wp_unslash($_REQUEST['security'])) : '';
 		if (wp_verify_nonce($nonce, 'maybelater-nonce')) {
-			if (! is_user_logged_in() || ! current_user_can('manage_options')) {
-				wp_send_json_error(['message' => 'Unauthorized'], 403);
-			}
-			update_option('review_request_time', strtotime(date('d-m-Y H:i:s') . "+ 720 hours"));
+			update_option('review_request_time', time() + 720 * HOUR_IN_SECONDS);
+			wp_send_json_success();
 		}
 		if (wp_verify_nonce($nonce, 'alreadydid-nonce')) {
-			if (! is_user_logged_in() || ! current_user_can('manage_options')) {
-				wp_send_json_error(['message' => 'Unauthorized'], 403);
-			}
-			update_option('review_request_time', strtotime(date('d-m-Y H:i:s') . "+ 7200 hours"));
+			update_option('review_request_time', time() + 7200 * HOUR_IN_SECONDS);
+			wp_send_json_success();
 		}
+		wp_send_json_error(array('message' => 'Invalid nonce'), 403);
 	}
 
 	public function remove_settings()
@@ -107,129 +110,98 @@ class AEH_Main
 		if (get_option('aeh_expires_headers_settings')) {
 			delete_option('aeh_expires_headers_settings');
 		}
-		if (is_dir($this->external_cache_root_dir)) {
+		delete_option('aeh_lazy_loading_settings');
+		delete_option('aeh_db_version');
+		if (! empty($this->external_cache_root_dir) && is_dir($this->external_cache_root_dir)) {
 			AEH_Pro::get_instance()->minify()->aeh_rrmdir($this->external_cache_root_dir);
 		}
 	}
 
-	/* delete previous plugin lines from file */
+	/**
+	 * Path of the site's .htaccess file.
+	 *
+	 * @return string
+	 */
+	private function htaccess_path()
+	{
+		if (!function_exists('get_home_path')) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+		}
+		return get_home_path() . '.htaccess';
+	}
+
+	/**
+	 * Make WordPress core's insert_with_markers() available (also on the front end / WP-Cron).
+	 */
+	private function load_htaccess_helpers()
+	{
+		if (!function_exists('insert_with_markers')) {
+			require_once ABSPATH . 'wp-admin/includes/misc.php';
+		}
+		if (!function_exists('get_home_path')) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+		}
+	}
+
+	/* remove plugin lines from .htaccess (uses WordPress core's marker API) */
 	private function delete_from_htaccess($section = 'AEH: Speed Optimization Plugin')
 	{
-		$htaccess = ABSPATH . '.htaccess';
-		@ini_set('auto_detect_line_endings', true);
+		$this->load_htaccess_helpers();
+		$htaccess = $this->htaccess_path();
 		if (!file_exists($htaccess)) {
-			$ht = @fopen($htaccess, 'a+');
-			@fclose($ht);
-		}
-		$ht_contents = explode(PHP_EOL, implode('', file($htaccess)));
-		if ($ht_contents) {
-			$state = true;
-			if (!$f = @fopen($htaccess, 'w+')) {
-				@chmod($htaccess, 0644);
-				if (!$f = @fopen($htaccess, 'w+')) {
-					return -1;
-				}
-			}
-			foreach ($ht_contents as $n => $markerline) {
-				if (strpos($markerline, '# BEGIN ' . $section) !== false) {
-					$state = false;
-				}
-				if ($state == true) {
-					fwrite($f, trim($markerline) . PHP_EOL);
-				}
-				if (strpos($markerline, '# END ' . $section) !== false) {
-					$state = true;
-				}
-			}
-			@fclose($f);
 			return 1;
 		}
-		return 1;
+		return insert_with_markers($htaccess, $section, array()) ? 1 : -1;
 	}
 
 	/* main function which updates lines to .htaccess file according to plugin settings */
 	public function write_to_htaccess()
 	{
-		if ($this->delete_from_htaccess() == -1) {
-			return -1;
-		}
-		$htaccess = ABSPATH . '.htaccess';
-		$siteurl = explode('/', get_option('siteurl'));
-		if (isset($siteurl[3])) {
-			$dir = '/' . $siteurl[3] . '/';
-		} else {
-			$dir = '/';
-		}
-		if (!$f = @fopen($htaccess, 'a+')) {
-			@chmod($htaccess, 0644);
-			if (!$f = @fopen($htaccess, 'a+')) {
-				return -1;
-			}
-		}
-
-		@ini_set('auto_detect_line_endings', true);
-		$ht = explode(PHP_EOL, implode('', file($htaccess))); //parse each line of file into array
-
 		$rules = $this->getrules();
 		if ($rules == -1) {
 			return -1;
 		}
-		$rulesarray = explode(PHP_EOL, $rules);
-		$contents = array_merge($rulesarray, $ht);
-
-		if (!$f = @fopen($htaccess, 'w+')) {
-			return -1;
-		}
-		$blank = false;
-		foreach ($contents as $insertline) {
-			if (trim($insertline) == '') {
-				if ($blank == false) {
-					fwrite($f, PHP_EOL . trim($insertline));
-				}
-				$blank = true;
-			} else {
-				$blank = false;
-				fwrite($f, PHP_EOL . trim($insertline));
-			}
-		}
-		@fclose($f);
-		return 1;
+		$this->load_htaccess_helpers();
+		$htaccess = $this->htaccess_path();
+		// insert_with_markers() wraps the lines in "# BEGIN/# END AEH: Speed Optimization Plugin",
+		// replacing any block written by earlier versions of the plugin.
+		$lines = array_values(array_filter(array_map('rtrim', explode(PHP_EOL, $rules)), 'strlen'));
+		return insert_with_markers($htaccess, 'AEH: Speed Optimization Plugin', $lines) ? 1 : -1;
 	}
 
 	/* getting lines to be added in .htaccess files base on settings */
 	private function getrules()
 	{
-		@ini_set('auto_detect_line_endings', true);
-		if (strstr(strtolower(filter_var($_SERVER['SERVER_SOFTWARE'], FILTER_UNSAFE_RAW)), 'apache')) {
+		$server_software = isset($_SERVER['SERVER_SOFTWARE']) ? strtolower(sanitize_text_field(wp_unslash($_SERVER['SERVER_SOFTWARE']))) : '';
+		if (strstr($server_software, 'apache')) {
 			$aiowps_server = 'apache';
-		} else if (strstr(strtolower(filter_var($_SERVER['SERVER_SOFTWARE'], FILTER_UNSAFE_RAW)), 'nginx')) {
+		} else if (strstr($server_software, 'nginx')) {
 			$aiowps_server = 'nginx';
-		} else if (strstr(strtolower(filter_var($_SERVER['SERVER_SOFTWARE'], FILTER_UNSAFE_RAW)), 'litespeed')) {
+		} else if (strstr($server_software, 'litespeed')) {
 			$aiowps_server = 'litespeed';
 		} else {
 			return -1;
 		}
 		$rules = '';
-		$aeh_expires_headers_settings = get_option('aeh_expires_headers_settings');
+		// SECURITY: re-sanitize stored settings and only emit whitelisted MIME types,
+		// so nothing user-controlled can ever reach .htaccess as a raw directive.
+		$aeh_expires_headers_settings = $this->settings->parse_expires_headers_settings(get_option('aeh_expires_headers_settings', array()));
+		$allowed_types = $this->settings->get_allowed_cache_types();
 		$rules .= '<IfModule mod_expires.c>' . PHP_EOL;
 		$rules .= 'ExpiresActive on' . PHP_EOL;
-		$general_settings = $this->settings->expires_headers_general_settings;
-		foreach ($general_settings as $key => $value) {
-			$rules .= "#" . $key . PHP_EOL;
-			if (isset($aeh_expires_headers_settings['general'][$key])) {
-				$type_key = 'expires_headers_' . $key . '_types';
-				foreach ($aeh_expires_headers_settings[$key] as $key1 => $value1) {
-					if (isset($aeh_expires_headers_settings[$key][$key1])) {
-						$expiryDays = (isset($aeh_expires_headers_settings['expires_days'][$key]) && !empty($aeh_expires_headers_settings['expires_days'][$key])) ? $aeh_expires_headers_settings['expires_days'][$key] : 30;
-						$rules .= 'ExpiresByType ' . $key . '/' . $key1 . ' A' . ($expiryDays * 86400) . PHP_EOL;
-					}
+		foreach ($allowed_types as $key => $types) {
+			$rules .= '#' . $key . PHP_EOL;
+			if (empty($aeh_expires_headers_settings['general'][$key])) {
+				continue;
+			}
+			$expiry_days = ! empty($aeh_expires_headers_settings['expires_days'][$key]) ? (int) $aeh_expires_headers_settings['expires_days'][$key] : 30;
+			foreach ($types as $type) {
+				if (! empty($aeh_expires_headers_settings[$key][$type])) {
+					$rules .= 'ExpiresByType ' . $key . '/' . $type . ' A' . ($expiry_days * 86400) . PHP_EOL;
 				}
 			}
 		}
 		$rules .= '</IfModule>' . PHP_EOL;
-		if ($rules != '') {
-			$rules = "# BEGIN AEH: Speed Optimization Plugin" . PHP_EOL . $rules . "# END AEH: Speed Optimization Plugin" . PHP_EOL;
-		}
 		return $rules;
 	}
 }

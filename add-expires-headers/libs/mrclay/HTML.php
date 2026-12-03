@@ -1,5 +1,9 @@
 <?php
 
+if (!defined('ABSPATH')) {
+    exit;
+}
+
 /* https://github.com/mrclay/minify/blob/2.x/min/lib/Minify/HTML.php  */
 # line:
 
@@ -77,7 +81,10 @@ class Mrclay_Minify_HTML {
             $this->_isXhtml = (false !== strpos($this->_html, '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML'));
         }
 
-        $this->_replacementHash = 'MINIFYHTML' . md5($_SERVER['REQUEST_TIME']);
+        // SECURITY (CVE-2026-136533): the placeholder namespace must be unguessable.
+        // It used to be md5(REQUEST_TIME), which let stored content (e.g. comments)
+        // carry valid placeholders that were later swapped for real <script> blocks.
+        $this->_replacementHash = 'MINIFYHTML' . self::_randomToken();
         $this->_placeholders = array();
 
         // replace SCRIPTs (and minify) with placeholders
@@ -130,18 +137,74 @@ class Mrclay_Minify_HTML {
         //$this->_html = preg_replace('/(<[a-z\\-]+)\\s+([^>]+>)/i', "$1\n$2", $this->_html);
 
         // fill placeholders
-        $this->_html = str_replace(
-            array_keys($this->_placeholders)
-            ,array_values($this->_placeholders)
-            ,$this->_html
-        );
-        // issue 229: multi-pass to catch scripts that didn't get replaced in textareas
-        $this->_html = str_replace(
-            array_keys($this->_placeholders)
-            ,array_values($this->_placeholders)
-            ,$this->_html
-        );
+        // SECURITY (CVE-2026-136533): single-pass restore. The old code ran two global
+        // str_replace() passes over the whole buffer, so a placeholder that arrived
+        // inside already-restored content (e.g. Rank Math JSON-LD) was replaced on the
+        // second pass. Now only placeholders found in the page itself are restored,
+        // and nested placeholders are resolved only inside the reserved block that
+        // contained them (needed for scripts inside textareas, upstream issue 229).
+        $this->_html = $this->_restorePlaceholders($this->_html);
+        $this->_placeholders = array();
         return $this->_html;
+    }
+
+    /**
+     * Generate a cryptographically secure, per-render token.
+     *
+     * @return string
+     */
+    protected static function _randomToken()
+    {
+        try {
+            return bin2hex(random_bytes(16));
+        } catch (\Exception $e) {
+            if (function_exists('wp_generate_password')) {
+                return strtolower(wp_generate_password(32, false, false));
+            }
+            return md5(uniqid((string) (function_exists('wp_rand') ? wp_rand() : random_int(0, PHP_INT_MAX)), true));
+        }
+    }
+
+    /**
+     * Restore placeholders in one pass. Replacement text is never rescanned,
+     * except for the content of a reserved block (bounded recursion).
+     *
+     * @param string $content
+     * @param int    $depth
+     *
+     * @return string
+     */
+    protected function _restorePlaceholders($content, $depth = 0)
+    {
+        if (empty($this->_placeholders) || false === strpos($content, $this->_replacementHash)) {
+            return $content;
+        }
+        $self    = $this;
+        $pattern = '/%' . preg_quote($this->_replacementHash, '/') . '\d+%/';
+        $result  = preg_replace_callback($pattern, function ($m) use ($self, $depth) {
+            return $self->_restoreOne($m[0], $depth);
+        }, $content);
+        return (null === $result) ? $content : $result;
+    }
+
+    /**
+     * @internal Callback helper for _restorePlaceholders().
+     *
+     * @param string $placeholder
+     * @param int    $depth
+     *
+     * @return string
+     */
+    public function _restoreOne($placeholder, $depth)
+    {
+        if (!isset($this->_placeholders[$placeholder])) {
+            return $placeholder;
+        }
+        $original = $this->_placeholders[$placeholder];
+        if ($depth < 2) {
+            return $this->_restorePlaceholders($original, $depth + 1);
+        }
+        return $original;
     }
 
     protected function _commentCB($m)

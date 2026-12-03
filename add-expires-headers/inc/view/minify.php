@@ -1,5 +1,6 @@
 <?php
 /* controlling view of cache settings*/
+// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- This template is included from AEH_View::view(), so its variables are local to that method, not globals.
 if (!defined('ABSPATH')) {
   die;
 }
@@ -10,31 +11,20 @@ if (!get_option('aeh_expires_headers_minify_settings')) {
 } else {
   $aeh_expires_headers_minify_settings = get_option('aeh_expires_headers_minify_settings');
 }
-if (isset($_POST['aeh_expires_headers_minify_settings']['aeh_expires_headers_minify_submit']) && wp_verify_nonce($_POST['aeh_nonce_header'], 'aeh_minify_submit')) {
-  if (! is_user_logged_in() || ! current_user_can('manage_options')) {
-    wp_send_json_error(['message' => 'Unauthorized'], 403);
+$aeh_minify_nonce = isset($_POST['aeh_nonce_header']) ? sanitize_text_field(wp_unslash($_POST['aeh_nonce_header'])) : '';
+if (isset($_POST['aeh_expires_headers_minify_settings']['aeh_expires_headers_minify_submit']) && wp_verify_nonce($aeh_minify_nonce, 'aeh_minify_submit')) {
+  if (! current_user_can('manage_options')) {
+    wp_die(esc_html__('You do not have permission to change these settings.', 'add-expires-headers'), 403);
   }
-  if ($_POST['aeh_expires_headers_minify_settings']['escape_minify']) {
-    $aeh_expires_headers_settings_escape_string = AEH_Settings::get_instance()->parse_expires_headers_minify_escape_settings($_POST['aeh_expires_headers_minify_settings']['escape_minify']);
-    unset($_POST['aeh_expires_headers_minify_settings']['escape_minify']);
+  $aeh_posted = is_array($_POST['aeh_expires_headers_minify_settings']) ? wp_unslash($_POST['aeh_expires_headers_minify_settings']) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized by the AEH_Settings parsers below.
+  $aeh_settings_obj = AEH_Settings::get_instance();
+  $aeh_expires_headers_minify_settings = $aeh_settings_obj->parse_expires_headers_minify_settings($aeh_posted);
+  $aeh_escape = isset($aeh_posted['escape_minify']) ? $aeh_settings_obj->parse_expires_headers_minify_escape_settings($aeh_posted['escape_minify']) : '';
+  if ('' !== $aeh_escape) {
+    $aeh_expires_headers_minify_settings['escape_minify'] = $aeh_escape;
   }
-  $aeh_expires_headers_minify_settings = AEH_Settings::get_instance()->parse_expires_headers_minify_settings($_POST['aeh_expires_headers_minify_settings']);
-  if ($aeh_expires_headers_minify_settings) {
-    if (isset($aeh_expires_headers_settings_escape_string) && !empty($aeh_expires_headers_settings_escape_string)) {
-      $aeh_expires_headers_minify_settings['escape_minify'] =  $aeh_expires_headers_settings_escape_string;
-      $_POST['aeh_expires_headers_minify_settings']['escape_minify'] = $aeh_expires_headers_settings_escape_string;
-    }
-    update_option('aeh_expires_headers_minify_settings', $aeh_expires_headers_minify_settings);
-    echo "<script>
-            jQuery(document).ready(function(){
-               M.toast({html: 'Setting Saved!', classes: 'rounded teal', displayLength:4000});
-            });
-        </script>";
-    $aeh_expires_headers_minify_settings = $_POST['aeh_expires_headers_minify_settings'];
-  } else {
-    $errors .= 'Some error occured while saving your settings please try again!<br>/';
-    $aeh_expires_headers_minify_settings = $_POST['aeh_expires_headers_minify_settings'];
-  }
+  update_option('aeh_expires_headers_minify_settings', $aeh_expires_headers_minify_settings);
+  echo "<script>jQuery(document).ready(function(){ M.toast({html: 'Setting Saved!', classes: 'rounded teal', displayLength:4000}); });</script>";
 }
 ?>
 <div id="test-2" class="col s12 aeh-options">
@@ -95,7 +85,7 @@ if (isset($_POST['aeh_expires_headers_minify_settings']['aeh_expires_headers_min
     </div>
     <div class="input-field col s12" style="margin-top:30px">
       <textarea placeholder="for example:- dfg.css, someabc.css" name="aeh_expires_headers_minify_settings[escape_minify]" id="textarea1" class="materialize-textarea"><?php if (isset($aeh_expires_headers_minify_settings['escape_minify'])) {
-                                                                                                                                                                          echo $aeh_expires_headers_minify_settings['escape_minify'];
+                                                                                                                                                                          echo esc_textarea($aeh_expires_headers_minify_settings['escape_minify']);
                                                                                                                                                                         } ?></textarea>
       <label for="textarea1">Prevent these resources from processing during minification process</label>
     </div>
@@ -107,7 +97,7 @@ if (isset($_POST['aeh_expires_headers_minify_settings']['aeh_expires_headers_min
   <div id="test-2" class="col s12 aeh-options">
     <div class="col s12" style="margin-top:15px;vertical-align:bottom">
       <h5 class="left margin-zero" style="margin:0px">Advance Minify Features</h5>
-      <a class="waves-effect waves-light btn-small right" href="<?php echo dd_aeh()->get_upgrade_url(); ?>"><i class="material-icons left">local_offer</i>Sign-up for Pro Version!</a>
+      <a class="waves-effect waves-light btn-small right" href="<?php echo esc_url(dd_aeh()->get_upgrade_url()); ?>"><i class="material-icons left">local_offer</i>Sign-up for Pro Version!</a>
     </div>
     <div class="clearfix" style="clear:both"></div>
     <div class="divider" style="margin-top:15px"></div>

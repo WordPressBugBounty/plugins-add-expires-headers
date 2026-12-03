@@ -41,7 +41,7 @@ class AEH_Admin_View extends AEH_View {
                 );
             }
         }
-        $this->tabs = apply_filters( 'aeh_setting_tabs', $aeh_tabs );
+        $this->tabs = apply_filters( 'aeh_setting_tabs', $aeh_tabs ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- existing public hook (plugin prefix "aeh_"), kept for backward compatibility.
     }
 
     public function render() {
@@ -50,7 +50,7 @@ class AEH_Admin_View extends AEH_View {
 			<div class="col s12 m12 l3 xl3">
 				<div class="content-pad">
 					<img class="responsive-img small-plugin-image" src="<?php 
-        echo AEH_URL . 'assests/images/AddExpiresHeaders.png';
+        echo esc_url( AEH_URL . 'assests/images/AddExpiresHeaders.png' );
         ?>">
 				</div>
 				<ul class="collection menu-collection">
@@ -60,7 +60,7 @@ class AEH_Admin_View extends AEH_View {
 						<a href="<?php 
             echo esc_url( $this->get_tab_url( $tab ) );
             ?>" class="collection-item <?php 
-            echo ( $tab === $this->get_current_tab() ? 'white z-depth-1' : null );
+            echo ( $tab === $this->get_current_tab() ? 'white z-depth-1' : '' );
             ?>">
 							<span><?php 
             echo esc_html( $name );

@@ -10,7 +10,7 @@ if ( dd_aeh()->is_not_paying() && !dd_aeh()->is_trial() ) {
 		<div class="col s12" style="margin-top:15px;vertical-align:bottom">
 			<h5 class="left margin-zero" style="margin:0px">Advance Features</h5>
 			<a class="waves-effect waves-light btn-small right" href="<?php 
-    echo dd_aeh()->get_upgrade_url();
+    echo esc_url( dd_aeh()->get_upgrade_url() );
     ?>"><i class="material-icons left">local_offer</i>Sign-up for Pro Version!</a>
 		</div>
 		<div class="clearfix" style="clear:both"></div>

@@ -2,9 +2,10 @@
 Contributors: passionatebrains, freemius
 Donate link: http://www.addexpiresheaders.com/
 Tags: cache, Optimize, performance, PageSpeed, core web vitals
-Requires at least: 3.5
+Requires at least: 4.7
 Tested up to: 7.1
-Stable tag: 3.4.0
+Requires PHP: 7.0
+Stable tag: 4.0.0
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -227,6 +228,29 @@ Patched one more secuirty issue
 
 = 3.4.0 =
 Updated Freemius SDK 
+
+= 4.0.0 =
+* Security: Fixed unauthenticated stored XSS in the HTML minifier (CVE-2026-136533). The placeholder token is now random for every page render and placeholders are restored in a single pass.
+* Security: Fixed .htaccess directive injection via cache settings - only whitelisted file types are written to .htaccess.
+* Security: All settings are now strictly sanitized on save and escaped on output (Cache, Minify and Lazy Loading screens).
+* Security: Lazy loading animation class, background URLs and placeholder URL are validated before being printed on the front end.
+* Security: Local CSS/JS reading is restricted to .css/.js files inside the WordPress install (no path traversal).
+* Security: Remote CSS downloads now verify SSL certificates.
+* Security: Purge-on-save now requires a valid nonce; review-notice AJAX checks capability before acting.
+* Security: Server file paths are no longer printed in front-end HTML comments; cache folders get an index.php to prevent directory listing.
+* Hardening: "Escape Admin Users in Minification Process" is now enabled by default and switched on once for existing sites during the upgrade.
+* Removed unused command-line scripts from the bundled minify library.
+* Minimum PHP version is now 7.0.
+* Plugin Check: .htaccess is now edited with WordPress core's insert_with_markers() instead of direct file writes.
+* Plugin Check: cache folders are created, updated and deleted through wp_mkdir_p(), the WP_Filesystem API and wp_delete_file().
+* Plugin Check: bundled minify library now writes through WP_Filesystem, uses wp_parse_url() and escapes exception messages.
+* Plugin Check: removed PHP short echo tags, fixed mixed line endings, replaced date()/mt_rand() with gmdate()/wp_rand(), added asset versions.
+* Minimum WordPress version is now 4.7.
+
+== Upgrade Notice ==
+
+= 4.0.0 =
+Important security release. Fixes a stored XSS issue in HTML minification and several other security issues. Please update immediately.
 
 == Screenshots ==
 1. Cache Settings

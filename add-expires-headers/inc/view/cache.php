@@ -1,6 +1,7 @@
 <?php
 
 /* controlling view of cache settings*/
+// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- This template is included from AEH_View::view(), so its variables are local to that method, not globals.
 if (!defined('ABSPATH')) {
     die;
 }
@@ -14,37 +15,31 @@ if (!get_option('aeh_expires_headers_settings')) {
     $prev_save = true;
     $aeh_expires_headers_settings = get_option('aeh_expires_headers_settings');
 }
-if (isset($_POST['aeh_expires_headers_submit']) && wp_verify_nonce($_POST['aeh_nonce_header'], 'aeh_cache_submit')) {
-    if (! is_user_logged_in() || ! current_user_can('manage_options')) {
-        wp_send_json_error(['message' => 'Unauthorized'], 403);
+$aeh_cache_nonce = isset($_POST['aeh_nonce_header']) ? sanitize_text_field(wp_unslash($_POST['aeh_nonce_header'])) : '';
+if (isset($_POST['aeh_expires_headers_submit']) && wp_verify_nonce($aeh_cache_nonce, 'aeh_cache_submit')) {
+    if (! current_user_can('manage_options')) {
+        wp_die(esc_html__('You do not have permission to change these settings.', 'add-expires-headers'), 403);
     }
     $prev_save = true;
+    $aeh_posted = isset($_POST['aeh_expires_headers_settings']) && is_array($_POST['aeh_expires_headers_settings']) ? wp_unslash($_POST['aeh_expires_headers_settings']) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized by parse_expires_headers_settings() below.
     foreach ($day_settings as $key => $value) {
-        if (!empty($_POST['aeh_expires_headers_settings']['expires_days'][$key])) {
-            if (is_numeric($_POST['aeh_expires_headers_settings']['expires_days'][$key]) && $_POST['aeh_expires_headers_settings']['expires_days'][$key] > 0) {
-                $aeh_expires_headers_settings['expires_days'][$key] = esc_sql((int) $_POST['aeh_expires_headers_settings']['expires_days'][$key]);
-            } else {
-                $errors .= 'Please enter an positive integer amount for the "Number of Days" in "' . $key . '" file format<br/>';
-            }
-        } else {
-            $errors .= 'Please enter an positive integer amount for the "Number of Days" in "' . $key . '" file format<br/>';
-            $aeh_expires_headers_settings['expires_days'][$key] = $_POST['aeh_expires_headers_settings']['expires_days'][$key];
+        $aeh_day = isset($aeh_posted['expires_days'][$key]) ? $aeh_posted['expires_days'][$key] : '';
+        if ('' === $aeh_day || ! is_numeric($aeh_day) || (int) $aeh_day < 1) {
+            $errors .= 'Please enter a positive integer amount for the "Number of Days" in "' . $key . '" file format<br/>';
         }
     }
     if (strlen($errors) > 0) {
-        echo "<script>\r\n\t\t\t\t\t    jQuery(document).ready(function(){\r\n\t\t\t\t\t       M.toast({html: 'Please correct following Errors:', classes: 'rounded red', displayLength:6000});\r\n\t\t\t\t\t\t\t\t M.toast({html: '" . $errors . "', classes: 'rounded red', displayLength:8000});\r\n\t\t\t\t\t    });\r\n\t\t\t\t\t</script>";
+        echo "<script>jQuery(document).ready(function(){ M.toast({html: 'Please correct following Errors:', classes: 'rounded red', displayLength:6000}); M.toast({html: '" . esc_js(wp_kses($errors, array('br' => array()))) . "', classes: 'rounded red', displayLength:8000}); });</script>";
     } else {
-        $aeh_expires_headers_settings = AEH_Settings::get_instance()->parse_expires_headers_settings($_POST['aeh_expires_headers_settings']);
-        if ($aeh_expires_headers_settings) {
-            update_option('aeh_expires_headers_settings', $aeh_expires_headers_settings);
-        }
-        echo "<script>\r\n\t\t\t\t    jQuery(document).ready(function(){\r\n\t\t\t\t       M.toast({html: 'Setting Saved!', classes: 'rounded teal', displayLength:4000});\r\n\t\t\t\t    });\r\n\t\t\t\t</script>";
+        $aeh_expires_headers_settings = AEH_Settings::get_instance()->parse_expires_headers_settings($aeh_posted);
+        update_option('aeh_expires_headers_settings', $aeh_expires_headers_settings);
+        echo "<script>jQuery(document).ready(function(){ M.toast({html: 'Setting Saved!', classes: 'rounded teal', displayLength:4000}); });</script>";
         //Now let's modify the .htaccess file
         $write_result = AEH_Pro::get_instance()->main()->write_to_htaccess();
-        if ($write_result) {
-            echo "<script>\r\n\t\t\t\t\t    jQuery(document).ready(function(){\r\n\t\t\t\t\t       M.toast({html: '.htaccess file was successfully updated!', classes: 'rounded teal', displayLength:4000});\r\n\t\t\t\t\t    });\r\n\t\t\t\t\t</script>";
+        if (1 === $write_result) {
+            echo "<script>jQuery(document).ready(function(){ M.toast({html: '.htaccess file was successfully updated!', classes: 'rounded teal', displayLength:4000}); });</script>";
         } else {
-            echo "<script>\r\n\t\t\t\t\t\t\tjQuery(document).ready(function(){\r\n\t\t\t\t\t\t\t\t M.toast({html: 'Unable to update changes. Make sure your .htaccess file is editable!', classes: 'rounded teal', displayLength:4000});\r\n\t\t\t\t\t\t\t});\r\n\t\t\t\t\t</script>";
+            echo "<script>jQuery(document).ready(function(){ M.toast({html: 'Unable to update changes. Make sure your .htaccess file is editable!', classes: 'rounded teal', displayLength:4000}); });</script>";
         }
     }
 }
@@ -68,7 +63,7 @@ if (isset($_POST['aeh_expires_headers_submit']) && wp_verify_nonce($_POST['aeh_n
             ?>
                 <div class="switch right">
                     <a class="waves-effect waves-light btn-small right" href="<?php
-                                                                                echo dd_aeh()->get_upgrade_url();
+                                                                                echo esc_url(dd_aeh()->get_upgrade_url());
                                                                                 ?>"><i class="material-icons left">local_offer</i>Sign-up for Pro Version!</a>
                 </div>
             <?php
@@ -94,13 +89,13 @@ if (isset($_POST['aeh_expires_headers_submit']) && wp_verify_nonce($_POST['aeh_n
                     <div class="switch">
                         <label>
                             <input type="checkbox" name="aeh_expires_headers_settings[general][<?php
-                                                                                                echo $key;
+                                                                                                echo esc_attr($key);
                                                                                                 ?>]" <?php
             checked(isset($aeh_expires_headers_settings['general'][$key]));
             ?>>
                             <span class="lever"></span>
                             <span><?php
-                                    echo ucfirst($key);
+                                    echo esc_html(ucfirst($key));
                                     ?></span>
                         </label>
                     </div>
@@ -119,14 +114,14 @@ if (isset($_POST['aeh_expires_headers_submit']) && wp_verify_nonce($_POST['aeh_n
                                         <p>
                                             <label>
                                                 <input type="checkbox" name="aeh_expires_headers_settings[<?php
-                                                                                                            echo $key;
+                                                                                                            echo esc_attr($key);
                                                                                                             ?>][<?php
-                                        echo $key1;
+                                        echo esc_attr($key1);
                     ?>]" <?php
                                         checked(isset($aeh_expires_headers_settings[$key][$key1]));
                         ?> />
                                                 <span><?php
-                                                        echo $key1;
+                                                        echo esc_attr($key1);
                                                         ?></span><?php
                                         if (!empty($a2) && is_array($a2)) {
                                             if (array_key_exists($key1, $a2)) {
@@ -149,14 +144,14 @@ if (isset($_POST['aeh_expires_headers_submit']) && wp_verify_nonce($_POST['aeh_n
                 <div class="col m4 s12" style="margin-top:15px">
                     <div class="input-field">
                         <input type="number" min="0" step="1" name="aeh_expires_headers_settings[expires_days][<?php
-                                                                                                                echo $key;
+                                                                                                                echo esc_attr($key);
                                                                                                                 ?>]" placeholder="In no. of days" value="<?php
                                                 if (isset($aeh_expires_headers_settings['expires_days'][$key])) {
-                                                    echo $aeh_expires_headers_settings['expires_days'][$key];
+                                                    echo esc_attr(absint($aeh_expires_headers_settings['expires_days'][$key]));
                                                 }
                                                 ?>">
                         <label for="aeh_expires_headers_settings[expires_days][<?php
-                                                                                echo $key;
+                                                                                echo esc_attr($key);
                                                                                 ?>]">Expiry Time in Days</label>
                         <span class="helper-text" data-error="wrong" data-success="right">For Better Results add days above <b>365</b></span>
                     </div>
@@ -167,9 +162,9 @@ if (isset($_POST['aeh_expires_headers_submit']) && wp_verify_nonce($_POST['aeh_n
                 ?>
                     <div>
                         <p class="center-align">Want to add more <?php
-                                                                    echo $key;
+                                                                    echo esc_attr($key);
                                                                     ?> file types? <a href="<?php
-                                echo dd_aeh()->get_upgrade_url();
+                                echo esc_url(dd_aeh()->get_upgrade_url());
                                 ?>">upgrade now!</a></p>
                     </div>
                 <?php

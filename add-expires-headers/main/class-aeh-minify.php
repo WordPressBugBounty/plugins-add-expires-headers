@@ -69,14 +69,16 @@ class AEH_Minify
 	/* exclude ceratin data operations mostly associated with wp and wc */
 	public function aeh_ignore_operations()
 	{
-		if (isset($_SERVER['REQUEST_URI']) && stripos($_SERVER['REQUEST_URI'], '/wp-admin/') !== false) {
+		$request_uri = isset($_SERVER['REQUEST_URI']) ? esc_url_raw(wp_unslash($_SERVER['REQUEST_URI'])) : '';
+		if ('' !== $request_uri && stripos($request_uri, '/wp-admin/') !== false) {
 			return true;
 		}
 		if ((function_exists('is_checkout') && is_checkout() === true) || is_feed() || is_admin()  || is_preview() || is_customize_preview() || wp_doing_ajax()) {
 			return true;
 		}
-		if (is_array($_GET)) {
-			foreach ($_GET as $k => $v) {
+		// Read-only check of the query string to skip page-builder previews; no data is changed, so no nonce applies.
+		if (is_array($_GET)) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			foreach ($_GET as $k => $v) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 				if (is_string($v) && is_string($k)) {
 					if (isset($this->pb_keywords) && !empty($this->pb_keywords) && is_array($this->pb_keywords)) {
 						foreach ($this->pb_keywords as $pb_keyword) {
@@ -122,8 +124,9 @@ class AEH_Minify
 	/* frontend minification hooks at work */
 	public function aeh_minification()
 	{
-		if (current_user_can('editor') || current_user_can('administrator')) {
-			if (isset($this->minify_settings['escape_admin']) && !empty($this->minify_settings['escape_admin'])) {
+		// Skip minification for logged-in editors/admins when "Escape Admin Users" is on (default since 4.0.0).
+		if (current_user_can('edit_others_posts') || current_user_can('manage_options')) {
+			if (!empty($this->minify_settings['escape_admin'])) {
 				return;
 			}
 		}
@@ -170,7 +173,7 @@ class AEH_Minify
 		if (stripos($tag, PHP_EOL) !== false || stripos($tag, 'navigator.userAgent.match') !== false) {
 			return $tag;
 		}
-		if (stripos($_SERVER["SCRIPT_NAME"], strrchr(wp_login_url(), '/')) !== false) {
+		if (isset($_SERVER['SCRIPT_NAME']) && stripos(sanitize_text_field(wp_unslash($_SERVER['SCRIPT_NAME'])), strrchr(wp_login_url(), '/')) !== false) {
 			return $tag;
 		}
 		if (stripos($tag, 'defer') === false && stripos($tag, 'async') === false) {
@@ -380,7 +383,7 @@ class AEH_Minify
 							}
 						}
 					endforeach;
-					$log = "Cached on " . date('r') . PHP_EOL . $log . PHP_EOL;
+					$log = "Cached on " . gmdate('r') . PHP_EOL . $log . PHP_EOL;
 					if (!empty($code)) {
 						file_put_contents($aeh_cache_file . '.txt', $log);
 						$this->aeh_set_file_permissions($aeh_cache_file . '.txt');
@@ -396,12 +399,12 @@ class AEH_Minify
 				}
 				if (file_exists($aeh_cache_file) && filesize($aeh_cache_file) > 0) {
 					if (filesize($aeh_cache_file) < 20000 && $aeh_header_urls[$i]['media'] != 'all'  && $type !== 'js') {
-						echo '<style id="aeh-' . $title . '-' . $i . '" media="' . $aeh_header_urls[$i]['media'] . '">' . file_get_contents($aeh_cache_file) . '</style>';
+						echo '<style id="' . esc_attr('aeh-' . $title . '-' . $i) . '" media="' . esc_attr($aeh_header_urls[$i]['media']) . '">' . str_ireplace('</style', '<\\/style', file_get_contents($aeh_cache_file)) . '</style>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- minified CSS generated from enqueued local stylesheets.
 					} else {
 						if ($type == 'css') {
-							wp_enqueue_style('aeh-' . $title . '-' . $i, $aeh_cache_file_url, array(), null, $aeh_header_urls[$i]['media']);
+							wp_enqueue_style('aeh-' . $title . '-' . $i, $aeh_cache_file_url, array(), (string) $this->aeh_cache_update_time, $aeh_header_urls[$i]['media']);
 						} else {
-							wp_register_script('aeh-' . $title . '-' . $i, $aeh_cache_file_url, array(), null, false);
+							wp_register_script('aeh-' . $title . '-' . $i, $aeh_cache_file_url, array(), (string) $this->aeh_cache_update_time, false);
 							$data = array();
 							foreach ($aeh_header_urls[$i]['handles'] as $handle) {
 								if (isset($wp_scripts->registered[$handle]->extra['data'])) {
@@ -414,12 +417,12 @@ class AEH_Minify
 							if (file_exists($aeh_cache_file) && (filesize($aeh_cache_file) > 0 || count($data) > 0)) {
 								wp_enqueue_script('aeh-' . $title . '-' . $i);
 							} else {
-								echo "<!-- Something went wrong with file saving - $aeh_cache_file -->";
+								echo '<!-- AEH: unable to save the combined file -->';
 							}
 						}
 					}
 				} else {
-					echo "<!-- Something went wrong with file saving - $aeh_cache_file -->";
+					echo '<!-- AEH: unable to save the combined file -->';
 				}
 			} else {
 				if ($type == 'css') {
@@ -460,14 +463,14 @@ class AEH_Minify
 					}
 					if ($res['code'] !== false) {
 						$res['code'] = str_ireplace('font-style:normal;', 'font-display:block;font-style:normal;', $res['code']);
-						echo '<style type="text/css" media="all">' . $res['code'] . '</style>' . PHP_EOL;
+						echo '<style type="text/css" media="all">' . str_ireplace('</style', '<\\/style', $res['code']) . '</style>' . PHP_EOL; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CSS from fonts.googleapis.com.
 						echo '<!-- Inline google font -->' . PHP_EOL;
 					} else {
-						echo "<!-- Inline google font operation failed for  $google_font_url -->\n";
+						echo '<!-- AEH: inline google font operation failed -->' . "\n";
 					}
 				} else {
 					$hash_code = hash('sha256', strtolower(trim($google_font_url)));
-					wp_enqueue_style($string . '-aeh-fonts-' . $hash_code, $google_font_url, array(), null, 'all');
+					wp_enqueue_style($string . '-aeh-fonts-' . $hash_code, $google_font_url, array(), AEH_VERSION, 'all');
 				}
 			}
 		}
@@ -573,7 +576,8 @@ class AEH_Minify
 		if ($fetch) {
 			$code = $this->aeh_content_download($aeh_handle_url);
 		} else {
-			$code = file_get_contents($aeh_src_url);
+			$aeh_src_url = $this->aeh_safe_local_path($aeh_src_url, $type);
+			$code = $aeh_src_url ? file_get_contents($aeh_src_url) : false;
 		}
 		if (($code !== false) && !empty($code) && (strtolower(substr($code, 0, 9)) != "<!doctype") && (strtolower(substr($code, 0, 5)) != "<?php") && (stripos($code, "<?php") === false)) {
 			if ($type == 'js') {
@@ -588,10 +592,43 @@ class AEH_Minify
 		return false;
 	}
 
+	/**
+	 * SECURITY: only allow reading real .css/.js files inside the WordPress install.
+	 * Blocks path traversal (../) and reading of non-asset files via a crafted src.
+	 *
+	 * @param string $path Candidate filesystem path (may contain a query string).
+	 * @param string $type css|js
+	 * @return string|false
+	 */
+	public function aeh_safe_local_path($path, $type)
+	{
+		if (!is_string($path) || '' === $path || !in_array($type, array('css', 'js'), true)) {
+			return false;
+		}
+		$path = strtok($path, '?#');
+		$real = realpath($path);
+		$root = realpath(ABSPATH);
+		if (false === $real || false === $root || !is_file($real) || !is_readable($real)) {
+			return false;
+		}
+		$root = rtrim(wp_normalize_path($root), '/') . '/';
+		if (0 !== strpos(wp_normalize_path($real), $root)) {
+			return false;
+		}
+		if (strtolower(pathinfo($real, PATHINFO_EXTENSION)) !== $type) {
+			return false;
+		}
+		return $real;
+	}
+
 	public function aeh_content_download($url)
 	{
+		$url = esc_url_raw($url, array('http', 'https'));
+		if (empty($url)) {
+			return false;
+		}
 		$uagent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/46.0.2486.0 Safari/537.36 Edge/13.10586';
-		$response = wp_remote_get($url, array('user-agent' => $uagent, 'timeout' => 7, 'httpversion' => '1.1', 'sslverify' => false));
+		$response = wp_remote_get($url, array('user-agent' => $uagent, 'timeout' => 7, 'httpversion' => '1.1', 'sslverify' => true));
 		$res_code = wp_remote_retrieve_response_code($response);
 		if ($res_code == '200') {
 			$data = wp_remote_retrieve_body($response);
@@ -653,10 +690,22 @@ class AEH_Minify
 		return $text;
 	}
 
+	/**
+	 * @return bool
+	 */
+	public function aeh_is_https()
+	{
+		if (is_ssl()) {
+			return true;
+		}
+		$proto = isset($_SERVER['HTTP_X_FORWARDED_PROTO']) ? strtolower(sanitize_text_field(wp_unslash($_SERVER['HTTP_X_FORWARDED_PROTO']))) : '';
+		return 'https' === $proto;
+	}
+
 	public function aeh_check_ssl($url)
 	{
 		$url = ltrim(str_ireplace(array('http://', 'https://'), '', $url), '/');
-		if ((isset($_SERVER['HTTPS']) && ($_SERVER['HTTPS'] == 'on' || $_SERVER['HTTPS'] == 1)) || (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] == 'https')) {
+		if ($this->aeh_is_https()) {
 			$aeh_url_base = 'https://';
 		} else {
 			$aeh_url_base = 'http://';
@@ -699,13 +748,13 @@ class AEH_Minify
 		if (stripos($aeh_handle_url, $this->site_home) !== false) {
 			return true;
 		}
-		if (isset($_SERVER['HTTP_HOST']) && stripos($aeh_handle_url, preg_replace('/:\d+$/', '', $_SERVER['HTTP_HOST'])) !== false) {
+		if (isset($_SERVER['HTTP_HOST']) && '' !== ($server_val = preg_replace('/:\d+$/', '', sanitize_text_field(wp_unslash($_SERVER['HTTP_HOST'])))) && stripos($aeh_handle_url, $server_val) !== false) {
 			return true;
 		}
-		if (isset($_SERVER['SERVER_NAME']) && stripos($aeh_handle_url, preg_replace('/:\d+$/', '', $_SERVER['SERVER_NAME'])) !== false) {
+		if (isset($_SERVER['SERVER_NAME']) && '' !== ($server_val = preg_replace('/:\d+$/', '', sanitize_text_field(wp_unslash($_SERVER['SERVER_NAME'])))) && stripos($aeh_handle_url, $server_val) !== false) {
 			return true;
 		}
-		if (isset($_SERVER['SERVER_ADDR']) && stripos($aeh_handle_url, preg_replace('/:\d+$/', '', $_SERVER['SERVER_ADDR'])) !== false) {
+		if (isset($_SERVER['SERVER_ADDR']) && '' !== ($server_val = preg_replace('/:\d+$/', '', sanitize_text_field(wp_unslash($_SERVER['SERVER_ADDR'])))) && stripos($aeh_handle_url, $server_val) !== false) {
 			return true;
 		}
 		return false;
@@ -735,7 +784,7 @@ class AEH_Minify
 			return $aeh_handle_url;
 		}
 		$aeh_handle_url = str_ireplace(array('&#038;', '&amp;'), '&', $aeh_handle_url);
-		if ((isset($_SERVER['HTTPS']) && ($_SERVER['HTTPS'] == 'on' || $_SERVER['HTTPS'] == 1)) || (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] == 'https')) {
+		if ($this->aeh_is_https()) {
 			$aeh_url_base = 'https://';
 		} else {
 			$aeh_url_base = 'http://';
@@ -774,7 +823,7 @@ class AEH_Minify
 
 	public function aeh_replace_local_urls($code)
 	{
-		if ((isset($_SERVER['HTTPS']) && ($_SERVER['HTTPS'] == 'on' || $_SERVER['HTTPS'] == 1)) || (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] == 'https')) {
+		if ($this->aeh_is_https()) {
 			$aeh_url_base = 'https://';
 		} else {
 			$aeh_url_base = 'http://';
@@ -794,10 +843,29 @@ class AEH_Minify
 		return $slash;
 	}
 
+	/**
+	 * WordPress Filesystem API instance (direct method), or false.
+	 *
+	 * @return WP_Filesystem_Base|false
+	 */
+	public function aeh_filesystem()
+	{
+		global $wp_filesystem;
+		if (empty($wp_filesystem)) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+			if ('direct' !== get_filesystem_method() || !WP_Filesystem()) {
+				return false;
+			}
+		}
+		return empty($wp_filesystem) ? false : $wp_filesystem;
+	}
+
 	public function aeh_set_file_permissions($aeh_cache_file)
 	{
-		$perms = 0644;
-		@chmod($aeh_cache_file, $perms);
+		$fs = $this->aeh_filesystem();
+		if ($fs) {
+			$fs->chmod($aeh_cache_file, defined('FS_CHMOD_FILE') ? FS_CHMOD_FILE : 0644);
+		}
 		clearstatcache();
 		return true;
 	}
@@ -825,26 +893,19 @@ class AEH_Minify
 		$this->inddir      = $cachebase . $this->aeh_slash() . 'ind';
 		$this->cachedirurl = $cachebaseurl . '/com';
 
-		$dir_perms = 0755;
-
 		$dirs = array($cachebase, $this->cachedir, $this->inddir);
 
 		foreach ($dirs as $target) {
 			if (! is_dir($target)) {
-				if (@mkdir($target, $dir_perms, true)) {
-					if ($dir_perms != ($dir_perms & ~umask())) {
-						$folder_parts = explode($this->aeh_slash(), substr($target, strlen(dirname($target)) + 1));
-						for ($i = 1, $c = count($folder_parts); $i <= $c; $i++) {
-							@chmod(
-								dirname($target) . $this->aeh_slash() . implode($this->aeh_slash(), array_slice($folder_parts, 0, $i)),
-								$dir_perms
-							);
-						}
-					}
-				} else {
-					// Fallback to WordPress helper
-					wp_mkdir_p($target);
-				}
+				// wp_mkdir_p() creates the folder tree with WordPress's default permissions.
+				wp_mkdir_p($target);
+			}
+		}
+
+		// SECURITY: prevent directory listing of the cache folders.
+		foreach (array($cache_root_dir, $cachebase, $this->cachedir, $this->inddir) as $target) {
+			if (is_dir($target) && !file_exists($target . $this->aeh_slash() . 'index.php')) {
+				@file_put_contents($target . $this->aeh_slash() . 'index.php', "<?php\n// Silence is golden.\n");
 			}
 		}
 
@@ -887,7 +948,7 @@ class AEH_Minify
 		$cachebaseparent = dirname($this->cachepath['cachebase']);
 		$aeh_cache_update_time = get_option('aeh-last-cache-update', '0');
 		$expires = time() - 86400 * 2;
-		if (is_dir($cachebaseparent) && is_writable(dirname($cachebaseparent))) {
+		if (is_dir($cachebaseparent) && wp_is_writable(dirname($cachebaseparent))) {
 			if ($handle = opendir($cachebaseparent)) {
 				while (false !== ($d = readdir($handle))) {
 					if (strcmp($d, '.') == 0 || strcmp($d, '..') == 0) {
@@ -897,9 +958,6 @@ class AEH_Minify
 						$dir = $cachebaseparent . $this->aeh_slash() . $d;
 						if (is_dir($dir)) {
 							$this->aeh_rrmdir($dir);
-							if (is_dir($dir)) {
-								@rmdir($dir);
-							}
 						}
 					}
 				}
@@ -919,11 +977,18 @@ class AEH_Minify
 
 	public function aeh_purge_minify_on_update()
 	{
-		if ((current_user_can('manage_options') && isset($_POST['aeh_min_save_options'])) || (isset($_GET['_aehcache']) && current_user_can('manage_options') && wp_verify_nonce($_GET['_wpnonce'], 'aeh_purge_nonce'))) {
+		if (!current_user_can('manage_options')) {
+			return;
+		}
+		$aeh_save_nonce  = isset($_POST['aeh_nonce_header']) ? sanitize_text_field(wp_unslash($_POST['aeh_nonce_header'])) : '';
+		$aeh_purge_nonce = isset($_GET['_wpnonce']) ? sanitize_text_field(wp_unslash($_GET['_wpnonce'])) : '';
+		$aeh_on_save     = isset($_POST['aeh_expires_headers_minify_settings']) && wp_verify_nonce($aeh_save_nonce, 'aeh_minify_submit');
+		$aeh_on_click    = isset($_GET['_aehcache']) && wp_verify_nonce($aeh_purge_nonce, 'aeh_purge_nonce');
+		if ($aeh_on_save || $aeh_on_click) {
 			$this->aeh_purge_all();
 			$this->aeh_purge_others();
 			add_action('admin_notices', function () {
-				echo  '<div class="notice notice-error is-dismissible"><p><b>All Minified Files Purged Successfully!</b></p></div>';
+				echo '<div class="notice notice-success is-dismissible"><p><b>' . esc_html__('All Minified Files Purged Successfully!', 'add-expires-headers') . '</b></p></div>';
 			});
 		}
 	}
@@ -932,6 +997,7 @@ class AEH_Minify
 	{
 		$this->cachepath = $this->aeh_cachepath();
 		$this->inddir = $this->cachepath['inddir'];
+		$key = preg_replace('/[^A-Za-z0-9._\-]/', '', (string) $key);
 		$aeh_file_url = $this->inddir . $this->aeh_slash() . $key . '.transient';
 		clearstatcache();
 		if (file_exists($aeh_file_url)) {
@@ -948,29 +1014,36 @@ class AEH_Minify
 		}
 		$this->cachepath = $this->aeh_cachepath();
 		$this->inddir = $this->cachepath['inddir'];
+		$key = preg_replace('/[^A-Za-z0-9._\-]/', '', (string) $key);
 		$aeh_file_url = $this->inddir . $this->aeh_slash() . $key . '.transient';
 		file_put_contents($aeh_file_url, $code);
 		$this->aeh_set_file_permissions($aeh_file_url);
 		return true;
 	}
 
+	/**
+	 * Recursively delete a cache folder through the WordPress Filesystem API.
+	 *
+	 * @param string $path
+	 */
 	public function aeh_rrmdir($path)
 	{
 		clearstatcache();
-		if (is_dir($path)) {
-			$i = new DirectoryIterator($path);
-			foreach ($i as $aeh_file_url) {
-				if ($aeh_file_url->isFile()) {
-					unlink($aeh_file_url->getRealPath());
-				} else if (!$aeh_file_url->isDot() && $aeh_file_url->isDir()) {
-					$this->aeh_rrmdir($aeh_file_url->getRealPath());
-					if (is_dir($aeh_file_url->getRealPath())) {
-						@rmdir($aeh_file_url->getRealPath());
-					}
-				}
-			}
-			if (is_dir($path)) {
-				@rmdir($path);
+		if (empty($path) || !is_dir($path)) {
+			return;
+		}
+		$fs = $this->aeh_filesystem();
+		if ($fs) {
+			$fs->delete($path, true, 'd');
+			return;
+		}
+		// Fallback when the Filesystem API is unavailable: delete files only.
+		$i = new DirectoryIterator($path);
+		foreach ($i as $aeh_file_url) {
+			if ($aeh_file_url->isFile()) {
+				wp_delete_file($aeh_file_url->getRealPath());
+			} elseif (!$aeh_file_url->isDot() && $aeh_file_url->isDir()) {
+				$this->aeh_rrmdir($aeh_file_url->getRealPath());
 			}
 		}
 	}

@@ -128,7 +128,7 @@ abstract class Minify
 
             // check if we can read the file
             if (!$this->canImportFile($path)) {
-                throw new IOException('The file "'.$path.'" could not be opened for reading. Check if PHP has enough permissions.');
+                throw new IOException('The file "'.esc_html($path).'" could not be opened for reading. Check if PHP has enough permissions.');
             }
 
             $this->add($path);
@@ -233,11 +233,17 @@ abstract class Minify
      */
     protected function save($content, $path)
     {
-        $handler = $this->openFileForWriting($path);
-
-        $this->writeToFile($handler, $content);
-
-        @fclose($handler);
+        // AEH modification: write through the WordPress Filesystem API instead of fopen()/fwrite().
+        global $wp_filesystem;
+        if (empty($wp_filesystem) && defined('ABSPATH')) {
+            require_once ABSPATH . 'wp-admin/includes/file.php';
+            if ('direct' === get_filesystem_method()) {
+                WP_Filesystem();
+            }
+        }
+        if ($path === '' || empty($wp_filesystem) || !$wp_filesystem->put_contents($path, $content, defined('FS_CHMOD_FILE') ? FS_CHMOD_FILE : 0644)) {
+            throw new IOException('The file "'.esc_html($path).'" could not be written to. Check your disk space and file permissions.');
+        }
     }
 
     /**
@@ -444,7 +450,7 @@ abstract class Minify
      */
     protected function canImportFile($path)
     {
-        $parsed = parse_url($path);
+        $parsed = wp_parse_url($path);
         if (
             // file is elsewhere
             isset($parsed['host']) ||
@@ -455,43 +461,5 @@ abstract class Minify
         }
 
         return strlen($path) < PHP_MAXPATHLEN && @is_file($path) && is_readable($path);
-    }
-
-    /**
-     * Attempts to open file specified by $path for writing.
-     *
-     * @param string $path The path to the file
-     *
-     * @return resource Specifier for the target file
-     *
-     * @throws IOException
-     */
-    protected function openFileForWriting($path)
-    {
-        if ($path === '' || ($handler = @fopen($path, 'w')) === false) {
-            throw new IOException('The file "'.$path.'" could not be opened for writing. Check if PHP has enough permissions.');
-        }
-
-        return $handler;
-    }
-
-    /**
-     * Attempts to write $content to the file specified by $handler. $path is used for printing exceptions.
-     *
-     * @param resource $handler The resource to write to
-     * @param string   $content The content to write
-     * @param string   $path    The path to the file (for exception printing only)
-     *
-     * @throws IOException
-     */
-    protected function writeToFile($handler, $content, $path = '')
-    {
-        if (
-            !is_resource($handler) ||
-            ($result = @fwrite($handler, $content)) === false ||
-            ($result < strlen($content))
-        ) {
-            throw new IOException('The file "'.$path.'" could not be written to. Check your disk space and file permissions.');
-        }
     }
 }

@@ -17,6 +17,10 @@ class AEH_Lazy_Loading
         $this->settings = AEH_Settings::get_instance();
         // $this->lazy_loading_settings = get_option('aeh_lazy_loading_settings', $this->settings->init_lazy_loading_default());
         $this->lazy_loading_settings = get_option('aeh_lazy_loading_settings');
+        // SECURITY: re-sanitize stored values (older versions saved them unsanitized).
+        if (is_array($this->lazy_loading_settings)) {
+            $this->lazy_loading_settings = AEH_Settings::parse_lazy_loading_settings($this->lazy_loading_settings);
+        }
         if (isset($this->lazy_loading_settings['enable']) && $this->lazy_loading_settings['enable']) {
             add_filter('the_content', array($this, 'aeh_add_lazyload_functionality'), 10000);
             add_action('wp_footer', array($this, 'lazyload_images_script'));
@@ -49,15 +53,20 @@ class AEH_Lazy_Loading
 
         $encoded = base64_encode($output);
 
+        // The widget's own HTML (rendered by WordPress/the widget) is printed unchanged as the no-JS fallback,
+        // exactly as WordPress would print it without lazy loading; escaping it would break the widget.
         echo '<div class="lazy-widget" data-content="' . esc_attr($encoded) . '">
               <noscript>' . $output . '</noscript>
-          </div>';
+          </div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- widget markup, see comment above.
 
         return false;
     }
     public function lazyload_wrap_shortcode_output($output, $tag, $attr, $m)
     {
-        $included =  $this->lazy_loading_settings['shortcode_tags'];
+        $included = isset($this->lazy_loading_settings['shortcode_tags']) && is_array($this->lazy_loading_settings['shortcode_tags']) ? $this->lazy_loading_settings['shortcode_tags'] : array();
+        if (empty($included)) {
+            return $output;
+        }
         $cleaned = array_column($included, 'shortcodeTag');
         $included_string = implode(",", $cleaned);
         preg_match_all('/\[([a-zA-Z0-9\-_]+)(\s[^\]]*)?\]/', $included_string, $matches);
@@ -157,7 +166,7 @@ class AEH_Lazy_Loading
             }
 
             // Add class="lazyload" and animation class
-            $animation_class = isset($this->lazy_loading_settings['animation_on_load']) && $this->lazy_loading_settings['animation_on_load'] !== 'none' ? ' ' . $this->lazy_loading_settings['animation_on_load'] : '';
+            $animation_class = $this->get_animation_class();
 
             if (preg_match('/class=["\']([^"\']*)["\']/', $tag)) {
                 $tag = preg_replace('/class=["\']([^"\']*)["\']/', 'class="$1 lazyload' . $animation_class . '"', $tag);
@@ -196,10 +205,11 @@ class AEH_Lazy_Loading
                 $tag = preg_replace('/style=["\'][^"\']*background(?:-image)?\s*:\s*url\([^"\']+\)[^"\']*["\']/', '', $fullTag);
 
                 // Add data-bg attribute
-                $tag = preg_replace('/<([a-z0-9]+)/i', '<$1 data-bg="' . esc_url($bgUrl) . '"', $tag);
+                $bg_attr = str_replace(array('\\', '$'), array('\\\\', '\\$'), esc_url(trim($bgUrl, " '\"")));
+                $tag = preg_replace('/<([a-z0-9]+)/i', '<$1 data-bg="' . $bg_attr . '"', $tag, 1);
 
                 // Add lazyload-bg class and animation class
-                $animation_class = isset($this->lazy_loading_settings['animation_on_load']) && $this->lazy_loading_settings['animation_on_load'] !== 'none' ? ' ' . $this->lazy_loading_settings['animation_on_load'] : '';
+                $animation_class = $this->get_animation_class();
 
                 if (preg_match('/class=["\']([^"\']*)["\']/', $tag)) {
                     $tag = preg_replace('/class=["\']([^"\']*)["\']/', 'class="$1 lazyload-bg' . $animation_class . '"', $tag);
@@ -212,6 +222,20 @@ class AEH_Lazy_Loading
         }
         return $content;
     }
+    /**
+     * Whitelisted animation class (leading space included) or empty string.
+     *
+     * @return string
+     */
+    private function get_animation_class()
+    {
+        $animation = isset($this->lazy_loading_settings['animation_on_load']) ? $this->lazy_loading_settings['animation_on_load'] : 'none';
+        if ('none' === $animation || !in_array($animation, AEH_Settings::get_allowed_animations(), true)) {
+            return '';
+        }
+        return ' ' . sanitize_html_class($animation);
+    }
+
     public function separate_numbers_strings()
     {
         $input = $this->lazy_loading_settings['exclude_selectors'];
@@ -268,7 +292,8 @@ class AEH_Lazy_Loading
 
                     // BACKGROUND IMAGE
                     if (el.dataset.bg) {
-                        el.style.backgroundImage = `url('${el.dataset.bg}')`;
+                        const safeBg = el.dataset.bg.replace(/["'()\\\s]/g, c => encodeURIComponent(c));
+                        el.style.backgroundImage = `url("${safeBg}")`;
                         el.removeAttribute('data-bg');
                     }
 
